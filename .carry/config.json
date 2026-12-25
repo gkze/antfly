@@ -15,6 +15,11 @@
       "id": "memory-identity-budget",
       "branch": "carry/patches/memory-identity-budget",
       "description": "Bound entity reconciliation per canonical group and per atomic publication."
+    },
+    {
+      "id": "quepaxa-recovery",
+      "branch": "carry/patches/quepaxa-recovery",
+      "description": "Allow published QuePaxa voters to recover while local projections catch up."
     }
   ],
   "verify": [

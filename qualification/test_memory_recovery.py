@@ -7,13 +7,22 @@ from test_backup_restore import (
     BACKUP_CONNECTION,
     _file_location,
     both_replication_backends,
-    three_by_three_backup_cluster,
+    three_by_three_backup_cluster,  # noqa: F401 - registered pytest fixture
 )
 
 
 @both_replication_backends
 @pytest.mark.parametrize("backup_format", ["native", "portable"])
-def test_memory_cold_recovery(three_by_three_backup_cluster, backup_format):
+@pytest.mark.parametrize(
+    "restart_order",
+    [(True, False), (False, True, False)],
+    ids=["metadata-first", "data-first"],
+)
+def test_memory_cold_recovery(
+    three_by_three_backup_cluster,  # noqa: F811
+    backup_format,
+    restart_order,
+):
     cluster = three_by_three_backup_cluster
     with requests.Session() as client:
         client.headers["Connection"] = "close"
@@ -69,30 +78,35 @@ def test_memory_cold_recovery(three_by_three_backup_cluster, backup_format):
         before = memory("GET", space, "inspect")["state"]
         repo = Path(cluster.root) / "memory-backup"
         repo.mkdir()
-        args = {"location": _file_location(repo), "connection": BACKUP_CONNECTION}
-        for i in range(5):
-            args["backup_id"] = f"memory-{i}"
-            backup_url = cluster.backup_url(timeout_s=30)
-            result = client.post(
-                backup_url + "/backup",
-                json={**args, "format": backup_format},
-                timeout=60,
-            )
-            print(
-                "backup",
-                cluster.backend,
-                backup_format,
-                result.status_code,
-                result.text[:300],
-                flush=True,
-            )
-            if result.ok:
-                break
-            time.sleep(2)
-        assert result.status_code == 200 and result.json()["status"] == "completed", (
-            cluster.debug_logs()[-3000:]
-        )
-        assert len(result.json()["tables"]) == 1
+
+        def capture(prefix):
+            args = {"location": _file_location(repo), "connection": BACKUP_CONNECTION}
+            for i in range(5):
+                args["backup_id"] = f"{prefix}-{i}"
+                backup_url = cluster.backup_url(timeout_s=30)
+                result = client.post(
+                    backup_url + "/backup",
+                    json={**args, "format": backup_format},
+                    timeout=60,
+                )
+                print(
+                    "backup",
+                    cluster.backend,
+                    backup_format,
+                    result.status_code,
+                    result.text[:300],
+                    flush=True,
+                )
+                if result.status_code not in (500, 503, 504):
+                    break
+                time.sleep(2)
+            assert (
+                result.status_code == 200 and result.json()["status"] == "completed"
+            ), cluster.debug_logs()[-3000:]
+            assert len(result.json()["tables"]) == 1
+            return args
+
+        args = capture("memory")
         current = memory("GET", space, "current")["state"]
         assert current["table_id"] == before["table_id"]
         print(
@@ -147,15 +161,19 @@ def test_memory_cold_recovery(three_by_three_backup_cluster, backup_format):
             assert time.monotonic() < deadline, "restore progress still visible"
             time.sleep(0.5)
         print("restore progress cleared", flush=True)
-        for metadata in (True, False):
+        for step, metadata in enumerate(restart_order):
             cluster.restart_cold_majority(metadata=metadata)
             cluster.restart_crashed_node(metadata=metadata, index=0)
-            observed = memory("GET", space, "cold", voter=2)["state"]
-            assert observed["table_id"] == after["table_id"]
-            recalled = memory("POST", space + "/recall", "read", {}, voter=1)
-            assert (
-                recalled["items"][0]["memory"]["assertion"]["statement"] == "A uses B"
-            )
+            for voter in range(3):
+                observed = memory("GET", space, "cold", voter=voter)["state"]
+                assert observed["table_id"] == after["table_id"]
+                recalled = memory(
+                    "POST", space + "/recall", f"read-{step}-{voter}", {}, voter=voter
+                )
+                assert (
+                    recalled["items"][0]["memory"]["assertion"]["statement"]
+                    == "A uses B"
+                )
             print(
                 "cold recovery",
                 "metadata" if metadata else "data",
@@ -176,3 +194,4 @@ def test_memory_cold_recovery(three_by_three_backup_cluster, backup_format):
         )
         assert denied.status_code == 403, denied.status_code
         print("post-restart write and ownership OK", flush=True)
+        capture("recovered")

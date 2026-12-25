@@ -13,36 +13,41 @@ The combined branch excludes upstream GitHub workflows.
 - [Entity reconciliation](https://github.com/gkze/antfly/tree/carry/patches/memory-identity-budget)
   retains a 256-assertion budget per canonical group and caps an atomic publication
   at 4,096 distinct assertions.
+- [QuePaxa recovery](https://github.com/gkze/antfly/tree/carry/patches/quepaxa-recovery)
+  lets an existing voter rejoin a published restore while its local indexes catch up.
 
 ## Distributed recovery
 
-**Immediate QuePaxa data-node restart can fail after a successful Memory restore.**
-Even after restore progress cleared, data startup returned
-`RestoreValidationPending`. Waiting 20 seconds before starting the restart
-sequence passed in one run for both formats. That delay provides no readiness guarantee.
+On the two-patch stack, an immediate QuePaxa data restart could exit with
+`RestoreValidationPending` after a successful restore. The owner status check
+first authenticates the durable restore scope. For validated and published
+images it then checks replica-local indexes. The mount path treated a pending
+index check as a fatal error, preventing the voter from rejoining for replay
+and maintenance.
 
-Observed with Zig 0.17.0 in fast mode on macOS arm64 at
-[5785366a](https://github.com/gkze/antfly/commit/5785366a3dc99756dd65812d8f744450c958caca),
-the isolated restore patch on upstream 38e1af4a.
+The third patch handles this result only on recovery of an already published
+assignment with an existing image and an applied checkpoint beyond the initial
+barrier. It does not acknowledge validation, change the publication gate, or
+suppress scope mismatch, missing-image or corruption errors.
 
-| Backend | Backup | Metadata restart and read | Data restart, read, write and access check |
-| --- | --- | --- | --- |
-| Raft | Native | Passed | Passed |
-| Raft | Portable | Passed | Passed |
-| QuePaxa | Native | Passed | Failed at startup |
-| QuePaxa | Portable | Passed | Failed at startup |
+The [regression test](qualification/test_memory_recovery.py) uses three metadata
+and three data nodes. It backs up a Memory space, deletes it, restores it under
+a fresh table ID and waits for restore progress to clear. It runs both
+metadata-first and data-first restart sequences without a settling delay.
+The latter restarts the data nodes twice. Both check the restored fact through
+each voter endpoint, perform another write, verify direct document access is
+denied and take a new backup. Capture retries transient errors up to five times.
+This test runs separately from the Carry Memory suite.
 
-The [diagnostic test](qualification/test_memory_recovery.py) uses three metadata
-and three data nodes. It retries backup creation, deletes the original space,
-restores it under a new table ID and restarts each role in turn. It runs
-separately from the Carry verification gate.
-
-To reproduce in a disposable clone with Zig 0.17.0 and uv installed, run:
+To run it in a disposable checkout with Zig 0.17.0 and uv installed, use the
+combined branch after promotion. For the failing baseline, replace
+`origin/gkze/patches` with `30b2187a02809864c915a41e6b062aed6694e02e` in the
+checkout command.
 
 ```sh
 git clone https://github.com/gkze/antfly.git antfly-recovery
 cd antfly-recovery
-git switch --detach 5785366a3dc99756dd65812d8f744450c958caca
+git switch --detach origin/gkze/patches
 git show origin/carry/control:qualification/test_memory_recovery.py > zig/e2e/antfly/test_memory_recovery.py
 cd zig
 zig build antfly -Doptimize=fast -j5
