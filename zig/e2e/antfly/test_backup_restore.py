@@ -3280,6 +3280,67 @@ def test_table_backup_restore_round_trip_managed_chunked_semantic(
         assert len(after_chunks) >= 2
 
 
+@pytest.mark.fresh_antfly_process
+@pytest.mark.parametrize("backup_format", ["native", "portable"])
+def test_memory_cluster_restore_preserves_ownership(backup_api, tmp_path, backup_format):
+    spaces = backup_api.url.removesuffix(ANTFLY_PUBLIC_API_ROOT) + "/memory/v1/spaces"
+    space = spaces + "/notes"
+
+    def call(method, url, body=None, status=200):
+        response = backup_api.s.request(
+            method,
+            url,
+            json=body,
+            headers={"Idempotency-Key": secrets.token_hex(16)},
+            timeout=15,
+        )
+        assert response.status_code == status, response.text
+        return response.json() if response.ok and response.content else {}
+
+    call("POST", spaces, {"space": "notes"}, 201)
+    call(
+        "POST",
+        space + "/observations",
+        {
+            "evidence": [{"id": "e", "text": "A uses B"}],
+            "assertions": [
+                {
+                    "id": "f",
+                    "subject": "A",
+                    "predicate": "uses",
+                    "value": "B",
+                    "statement": "A uses B",
+                    "evidence": [{"id": "e"}],
+                }
+            ],
+        },
+    )
+    before = call("GET", space)["state"]
+    # A similar name alone must never confer service ownership.
+    backup_api.create_table("memory_ordinary", num_shards=1)
+    options = {"backup_id": "memory-roundtrip", "location": _file_location(tmp_path)}
+    backup = backup_api.cluster_backup(**options, backup_format=backup_format)
+    assert backup["status"] == "completed"
+    call(
+        "DELETE",
+        space,
+        {"table_id": before["table_id"], "expected_revision": before["revision"]},
+    )
+    backup_api.delete_table("memory_ordinary")
+    restored = backup_api.cluster_restore(**options, restore_mode="fail_if_exists")
+    assert restored["status"] == "completed"
+    after = call("GET", space)["state"]
+    assert after["table_id"] != before["table_id"]
+    assert after["revision"] == before["revision"]
+    result = call("POST", space + "/recall", {})
+    assert result["items"][0]["memory"]["assertion"]["statement"] == "A uses B"
+    call("POST", space + "/observations", {"evidence": [{"id": "next", "text": "C"}]})
+    assert call("GET", space)["state"]["revision"] > after["revision"]
+    call("GET", backup_api.url + "/tables/memory_notes/documents/control", status=403)
+    call("GET", backup_api.url + "/tables/memory_ordinary")
+    call("GET", spaces + "/ordinary", status=403)
+
+
 def test_cluster_backup_restore_round_trip(backup_api):
     table_a = f"cluster_backup_a_{time.time_ns()}"
     table_b = f"cluster_backup_b_{time.time_ns()}"

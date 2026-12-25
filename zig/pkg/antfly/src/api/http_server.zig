@@ -24014,6 +24014,11 @@ pub const ApiHttpServer = struct {
                 continue;
             };
 
+            const binding = catalog_names.names.get(table_name);
+            if (binding != null and binding.?.id != table.table_id) {
+                statuses[i].@"error" = "catalog binding changed";
+                continue;
+            }
             if (table.storage_migration != null) {
                 statuses[i].@"error" = "storage migration active";
                 continue;
@@ -24118,6 +24123,7 @@ pub const ApiHttpServer = struct {
             var entry = backups_api.ClusterTableBackupEntry{
                 .name = entry_name_owned.?,
                 .catalog_target = catalog_target,
+                .native_service = if (binding) |bound| bound.service else null,
                 .table_backup_id = table_backup_id_owned.?,
                 .artifact_backup_id = artifact_backup_id_owned,
             };
@@ -26206,12 +26212,16 @@ pub const ApiHttpServer = struct {
                 if (req.single_table_destination) |physical| if (existing) |binding| {
                     if (!std.mem.eql(u8, binding.storage_name, physical)) return error.TableAlreadyExists;
                 };
+                const service = if (entry) |declared| declared.native_service else null;
+                if (service != null and req.single_table_destination != null) return error.InvalidBackupRequest;
+                if (existing) |bound| if (bound.native_service != service) return error.Forbidden;
                 source.catalog_binding = if (existing) |binding| binding else .{
                     .kind = .table,
                     .id = 0, // The deterministic fresh generation is set by buildPlan.
                     .parent_id = namespace.id,
                     .name = destination.table,
                     .storage_name = table.table_name,
+                    .native_service = service,
                 };
                 source.existing_name = if (existing) |binding| binding.storage_name else req.single_table_destination orelse if (destination.isDefault()) destination.table else table.table_name;
             } else if (req.single_table_destination) |physical| {
@@ -31512,10 +31522,11 @@ pub const ApiHttpServer = struct {
     /// Request-arena-owned projection shared by authorization and rendering.
     /// A new request reloads names so renames are never hidden by a TTL cache.
     const RestoreCatalogNames = struct {
+        const Binding = struct { logical: []const u8, id: u64, service: ?system_catalog.ServiceOwner };
         source: StatusSource,
         arena: std.mem.Allocator,
         loaded: bool = false,
-        names: std.StringHashMapUnmanaged([]const u8) = .empty,
+        names: std.StringHashMapUnmanaged(Binding) = .empty,
 
         fn resolve(self: *@This(), physical: []const u8) ![]const u8 {
             if (self.source.vtable.system_catalog == null) return physical;
@@ -31538,11 +31549,11 @@ pub const ApiHttpServer = struct {
                     const logical = try (system_catalog.Target{ .database = database.name, .namespace = namespace.name, .table = resource.name }).resourceNameAlloc(self.arena);
                     const entry = try self.names.getOrPut(self.arena, resource.storage_name);
                     if (entry.found_existing) return error.InvalidCatalogRecord;
-                    entry.value_ptr.* = logical;
+                    entry.value_ptr.* = .{ .logical = logical, .id = resource.id, .service = resource.native_service };
                 }
             }
             self.loaded = true;
-            if (self.names.get(physical)) |name| return name;
+            if (self.names.get(physical)) |binding| return binding.logical;
             if (try system_catalog.restoreTarget(self.arena, physical)) |target| return target.value.resourceNameAlloc(self.arena);
             return physical;
         }

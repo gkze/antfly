@@ -26,7 +26,7 @@ const writes = @import("antfly_local_sources").api_table_write_source;
 const write_adapters = @import("antfly_source_root").antfly_sources.table_writes;
 const Scope = @import("antfly_local_sources").storage_db_restore_staging_contract.Scope;
 
-pub const Owner = struct { group_id: u64, scope: Scope };
+pub const Owner = struct { group_id: u64, scope: Scope, memory_table: ?[]const u8 = null };
 pub const Authority = struct {
     ptr: *anyopaque,
     /// The metadata restore driver verifies the same active job/plan identity
@@ -368,7 +368,9 @@ pub const ValidationPort = struct {
                 var range = target_range;
                 range.restore_backup_id = "";
                 try private_ranges.append(owned, range);
-                try owners.append(owned, .{ .group_id = range.group_id, .scope = try staging.ownerScope(owned, pinned.value, job.plan_digest, target, target_range) });
+                var owner: Owner = .{ .group_id = range.group_id, .scope = try staging.ownerScope(owned, pinned.value, job.plan_digest, target, target_range) };
+                if (owner.scope.memory_control) owner.memory_table = target.catalog_binding.?.name;
+                try owners.append(owned, owner);
             }
         }
         var snapshot = live;
@@ -475,6 +477,25 @@ pub fn validateSlice(alloc: std.mem.Allocator, catalog: *Catalog, reader: reads.
     const table = for (catalog.snapshot.tables) |table| {
         if (table.table_id == owner.table_id) break table;
     } else return error.RestoreStagingScopeChanged;
+    if (cursor.phase == .unique) {
+        for (catalog.owners) |candidate| {
+            if (candidate.group_id != owner.group_id) continue;
+            if (candidate.memory_table) |name| {
+                // Fail closed if a service backup lacked a control row or
+                // its space does not match the catalog target.
+                var row = (try reader.lookup(alloc, table.name, "control", .{}, .read_index)) orelse return error.InvalidRestoreStaging;
+                defer row.deinit(alloc);
+                var arena = std.heap.ArenaAllocator.init(alloc);
+                defer arena.deinit();
+                const a = arena.allocator();
+                const module = @import("memory.zig");
+                const json = try module.engine.decodeRow(a, row.json);
+                const state = try std.json.parseFromSliceLeaky(module.memory.types.State, a, json, .{});
+                if (state.table_id != table.table_id or !std.mem.eql(u8, name, try std.mem.concat(a, u8, &.{ "memory_", state.space }))) return error.InvalidRestoreStaging;
+            }
+            break;
+        }
+    }
     // Unconstrained document and typed tables have no distributed activation
     // work. Their physical/index readiness still belongs to the per-owner
     // validation barrier; do not require an unrelated routed read-index here.

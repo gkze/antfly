@@ -433,6 +433,17 @@ pub const State = struct {
         try writer.endObject();
     }
 };
+/// Restore the versioned document envelope without advancing the logical
+/// revision or accepting a control row belonging to another generation.
+pub fn restoreControl(arena: std.mem.Allocator, json: []const u8, source_id: u64, target_id: u64) ![]const u8 {
+    const Envelope = struct { memory_record_version: u32, value: State };
+    var row = try std.json.parseFromSliceLeaky(Envelope, arena, json, .{});
+    if (row.memory_record_version != 1 or row.value.space.len == 0 or row.value.table_id != source_id or source_id == 0 or target_id == 0 or target_id == source_id)
+        return error.InvalidRestoreStagingCommand;
+    row.value.table_id = target_id;
+    return std.json.Stringify.valueAlloc(arena, row, .{});
+}
+
 pub const IntakeMaterialization = struct { screening: @import("secret_screening.zig").Report, text_redacted: bool, text_sha256: []const u8 };
 pub const StoredEvidence = struct { materialization: ?IntakeMaterialization = null, context_only: bool = false, evidence: Evidence, owner: []const u8, recorded_at: i64, revision: u64, forgotten: bool = false };
 /// Explicit human/producer decisions are the baseline for identity-policy
