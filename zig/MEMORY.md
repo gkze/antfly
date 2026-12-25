@@ -68,8 +68,9 @@ groups in the same transaction as redirects. Raw subject/value IDs and explicit
 human or producer dispositions remain immutable inputs to that projection; unmerge
 rebuilds the separate groups without erasing explicit retractions or supersession.
 Missing forgotten replacements never authorize revival. Subject and typed-object
-reverse indexes bound the affected set; one atomic curation admits at most 256
-assertions, rejecting a larger operation without changing identity or facts.
+reverse indexes bound the affected set; one atomic curation admits up to 256
+assertions per canonical group and 4,096 in total, subject to the normal work
+budget. Larger operations fail without changing identity or facts.
 Ontology and reconciliation-policy transitions validate retained assertions and
 rebuild their belief projection in the configuration transaction. Raw subject and
 value reverse indexes exist independently of whether the current ontology types
