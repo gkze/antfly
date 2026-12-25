@@ -1,0 +1,69 @@
+name: Carry Antfly
+on:
+  workflow_dispatch:
+    inputs:
+      promote:
+        type: boolean
+        default: false
+        description: Promote the verified stack to gkze/patches
+permissions:
+  contents: read
+concurrency:
+  group: carry-antfly
+  cancel-in-progress: false
+jobs:
+  refresh:
+    if: github.ref == 'refs/heads/carry/control' && github.repository == 'gkze/antfly'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      run: ${{ steps.refresh.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db
+        with:
+          install_args: zig@0.17.0
+      - run: zig version
+      - id: refresh
+        uses: gkze/carry@0df4413820e21fb496c82afc149e5f67f565ec61
+        with:
+          command: refresh
+          state: ${{ runner.temp }}/carry
+          token: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.promote
+        with:
+          name: carry-run
+          path: ${{ runner.temp }}/carry/runs/
+          include-hidden-files: true
+          retention-days: 1
+  promote:
+    if: inputs.promote && github.ref == 'refs/heads/carry/control'
+    needs: refresh
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: carry-run
+          path: ${{ runner.temp }}/carry-run
+      - uses: gkze/carry@0df4413820e21fb496c82afc149e5f67f565ec61
+        with:
+          command: promote
+          manifest: ${{ runner.temp }}/carry-run/${{ needs.refresh.outputs.run }}/manifest.json
+          transfer: ${{ runner.temp }}/carry-run/${{ needs.refresh.outputs.run }}/transfer.git
+          require-atomic: true
+          token: ${{ github.token }}

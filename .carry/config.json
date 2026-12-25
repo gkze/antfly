@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "upstream": {
+    "url": "https://github.com/antflydb/antfly.git",
+    "branch": "main"
+  },
+  "fork": { "remote": "origin", "branch": "gkze/patches" },
+  "patches": [
+    {
+      "id": "memory-restore",
+      "branch": "carry/patches/memory-restore",
+      "description": "Preserve Memory ownership and rebind control rows during cluster restore."
+    },
+    {
+      "id": "memory-identity-budget",
+      "branch": "carry/patches/memory-identity-budget",
+      "description": "Bound entity reconciliation per canonical group and per atomic publication."
+    }
+  ],
+  "verify": [
+    ["zig", "build", "--build-file", "zig/build.zig", "memory-test", "-j2"]
+  ],
+  "strip": [".github/workflows"]
+}
