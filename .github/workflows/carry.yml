@@ -28,9 +28,8 @@ jobs:
           node-version: 26.15.0
           package-manager-cache: false
       - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db
-        with:
-          install_args: zig@0.17.0
-      - run: zig version
+      - run: dirname "$(mise which zig)" >> "$GITHUB_PATH"
+      - run: test "$(zig version)" = 0.17.0
       - id: refresh
         uses: gkze/carry@0df4413820e21fb496c82afc149e5f67f565ec61
         with:
