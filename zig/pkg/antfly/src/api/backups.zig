@@ -1939,12 +1939,26 @@ pub const ClusterTableBackupEntry = struct {
     /// Public destination identity, independent of the storage name. Absent
     /// on legacy manifests whose name was already a literal table name.
     catalog_target: ?system_catalog.Target = null,
+    /// Service ownership is catalog metadata, never inferred from a name.
+    native_service: ?system_catalog.ServiceOwner = null,
     table_backup_id: []const u8,
     /// Current Go cluster backups publish table metadata under a derived ID
     /// while naming portable shard artifacts with the cluster backup ID.
     /// Native Zig manifests leave this null because their table manifest
     /// already declares every artifact path.
     artifact_backup_id: ?[]const u8 = null,
+
+    // Preserve the signed representation of ordinary and legacy entries.
+    pub fn jsonStringify(self: ClusterTableBackupEntry, stream: anytype) !void {
+        try stream.beginObject();
+        inline for (@typeInfo(ClusterTableBackupEntry).@"struct".field_names) |field| {
+            if (!std.mem.eql(u8, field, "native_service") or self.native_service != null) {
+                try stream.objectField(field);
+                try stream.write(@field(self, field));
+            }
+        }
+        try stream.endObject();
+    }
 
     pub fn cloneTarget(alloc: std.mem.Allocator, target: ?system_catalog.Target) !?system_catalog.Target {
         const value = target orelse return null;
@@ -9691,6 +9705,7 @@ pub fn createClusterManifestWithExtensions(
         const catalog_target = try ClusterTableBackupEntry.cloneTarget(alloc, entry.catalog_target);
         owned_entries[i] = .{
             .name = name,
+            .native_service = entry.native_service,
             .catalog_target = catalog_target,
             .table_backup_id = owned_table_backup_id,
             .artifact_backup_id = owned_artifact_backup_id,
@@ -10283,6 +10298,7 @@ fn validateClusterManifest(
     try table_backup_ids.ensureTotalCapacity(alloc, @intCast(manifest.tables.len));
 
     for (manifest.tables) |table| {
+        if (table.native_service != null and table.catalog_target == null) return error.InvalidBackupRequest;
         if (table.catalog_target) |target| {
             try target.validate();
             const key = try target.resourceNameAlloc(target_arena.allocator());
@@ -12153,6 +12169,7 @@ fn cloneClusterBackupManifest(alloc: std.mem.Allocator, manifest: ClusterBackupM
         const catalog_target = try ClusterTableBackupEntry.cloneTarget(alloc, table.catalog_target);
         tables[i] = .{
             .name = name,
+            .native_service = table.native_service,
             .catalog_target = catalog_target,
             .table_backup_id = owned_table_backup_id,
             .artifact_backup_id = artifact_backup_id,

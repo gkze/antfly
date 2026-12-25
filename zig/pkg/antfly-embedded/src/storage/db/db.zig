@@ -53230,6 +53230,10 @@ pub const DB = struct {
                     ttl_source_ns = metadata.source;
                     version_floor = @max(version_floor, timestamp);
                 }
+                // Rebind before computing the import receipt. Once the
+                // page is sealed, staging rejects ordinary document writes.
+                if (scope.memory_control and std.mem.eql(u8, document_key, "control"))
+                    break :logical try @import("../../memory/types.zig").restoreControl(owned, row.value, scope.source_namespace.table_id, scope.target_namespace.table_id);
                 if (program) |rewrite| break :logical try rewrite.preserveDocument(owned, row.value);
                 break :logical try owned.dupe(u8, row.value);
             };

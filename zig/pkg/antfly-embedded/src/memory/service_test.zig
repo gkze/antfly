@@ -10072,3 +10072,17 @@ test "memory immutable retries ignore metadata order but preserve values" {
     const changed = try std.mem.replaceOwned(u8, a, first, "\"z\":1", "\"z\":2");
     try std.testing.expectError(error.MemoryEvidenceConflict, svc.execute(a, .observe, "", changed, "changed"));
 }
+
+test "memory restore only rebinds the backed up generation" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const state: m.types.State = .{ .table_id = 9, .space = "notes", .config = .{}, .owner = "alice", .created_at = 1, .revision = 37 };
+    const row = try std.json.Stringify.valueAlloc(a, .{ .memory_record_version = 1, .value = state }, .{});
+    try std.testing.expectError(error.InvalidRestoreStagingCommand, m.types.restoreControl(a, row, 8, 10));
+    try std.testing.expectError(error.InvalidRestoreStagingCommand, m.types.restoreControl(a, row, 9, 9));
+    const restored = try m.types.restoreControl(a, row, 9, 10);
+    var expected = state;
+    expected.table_id = 10;
+    try std.testing.expectEqualStrings(try std.json.Stringify.valueAlloc(a, .{ .memory_record_version = 1, .value = expected }, .{}), restored);
+}

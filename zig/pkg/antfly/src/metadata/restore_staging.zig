@@ -1798,6 +1798,8 @@ pub fn ownerScope(alloc: std.mem.Allocator, plan: Plan, plan_digest: Digest, tar
         .target_namespace = .{ .table_id = target.table.table_id, .shard_id = tables.rangeDocIdentityShardId(range), .range_id = tables.rangeDocIdentityRangeId(range) },
         .target_schema_digest = schema_digest,
         .preserve_artifacts = artifact.rewrite == null,
+        .memory_control = target.catalog_binding != null and target.catalog_binding.?.native_service == .memory and
+            !std.mem.lessThan(u8, "control", range.start_key) and (range.end_key == null or std.mem.lessThan(u8, "control", range.end_key.?)),
         .rewrite = artifact.rewrite,
     };
 }

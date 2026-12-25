@@ -420,7 +420,8 @@ pub const Control = union(enum) {
 
 pub const Scope = struct {
     pub fn nativeJsonSkipField(self: @This(), comptime name: []const u8) bool {
-        return (std.mem.eql(u8, name, "native_empty_origin") and self.native_empty_origin == null) or
+        return (std.mem.eql(u8, name, "memory_control") and !self.memory_control) or
+            (std.mem.eql(u8, name, "native_empty_origin") and self.native_empty_origin == null) or
             (std.mem.eql(u8, name, "empty_generation") and !self.empty_generation) or
             (std.mem.eql(u8, name, "graph_retirement_digest") and self.graph_retirement_digest == null) or
             (std.mem.eql(u8, name, "catalog_intent_digest") and self.catalog_intent_digest == null) or
@@ -435,6 +436,8 @@ pub const Scope = struct {
     target_namespace: identity.Namespace,
     target_schema_digest: Digest,
     preserve_artifacts: bool = false,
+    /// Only the service-owned shard containing the Memory control row.
+    memory_control: bool = false,
     /// A fresh, proven-pristine owner; never accepts source rows or artifacts.
     empty_generation: bool = false,
     native_empty_origin: ?@import("native_empty_origin.zig").Origin = null,
@@ -490,6 +493,7 @@ pub const Scope = struct {
     pub fn validateReservation(self: Scope) !void {
         try self.validatePopulation();
         try self.validateNativeEmptyOrigin();
+        if (self.memory_control and (!self.preserve_artifacts or self.empty_generation or self.rewrite != null or self.population != null)) return error.InvalidRestoreStagingCommand;
         if (self.empty_generation and (self.preserve_artifacts or self.rewrite != null)) return error.InvalidRestoreStagingCommand;
         if (!self.empty_generation and self.graph_retirement_digest != null) return error.InvalidRestoreStagingCommand;
         if (self.rewrite) |rewrite| {
@@ -505,6 +509,7 @@ pub const Scope = struct {
     pub fn validate(self: Scope) !void {
         try self.validatePopulation();
         try self.validateNativeEmptyOrigin();
+        if (self.memory_control and (!self.preserve_artifacts or self.empty_generation or self.rewrite != null or self.population != null)) return error.InvalidRestoreStagingCommand;
         if (self.empty_generation and (self.preserve_artifacts or self.rewrite != null or !std.mem.allEqual(u8, &self.source_artifact_digest, 0) or !std.mem.allEqual(u8, &self.source_descriptor_digest, 0))) return error.InvalidRestoreStagingCommand;
         if (!self.empty_generation and self.graph_retirement_digest != null) return error.InvalidRestoreStagingCommand;
         if (self.preserve_artifacts and self.rewrite != null) return error.InvalidRestoreStagingCommand;
@@ -550,6 +555,7 @@ pub const Scope = struct {
             std.mem.writeInt(u64, &rows, base.rows, .little);
             hash.update(&rows);
         }
+        if (self.memory_control) hash.update("memory-control-rebind-v1");
         if (self.preserve_artifacts) hash.update("native-artifact-preservation-v1");
         if (self.empty_generation) hash.update("empty-generation-v1");
         if (self.native_empty_origin) |origin| {

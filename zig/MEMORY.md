@@ -23,6 +23,10 @@ uses a control-row version/digest predicate and atomically publishes revision
 history, operation receipts, source fences and dependency work with its data.
 The binding is checked at ingress. Renaming an underlying catalog table is not
 an implicit memory-space rename; a mismatched binding fails explicitly.
+Cluster backups record native ownership separately from table names. Restore
+rebinds the control row to the fresh table ID before publishing the catalog
+entry. Older manifests without ownership metadata cannot recover a native
+space by name. Back up again from the original space with a supporting build.
 Storage adapters must route through existing table transactions or the native
 embedded DB; memory owns no additional storage engine or transaction manager.
 
