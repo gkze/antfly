@@ -1567,6 +1567,12 @@ pub fn Replica(comptime voters: usize) type {
                     .scope = bootstrap.value.scope,
                     .action = .status,
                 }, null, .{}, .{}) catch |err| {
+                    // This is a mount check, not a restore readiness acknowledgement.
+                    // After matching the durable scope, status can report pending
+                    // only for validated or published staging. Both are past
+                    // reservation. A recovered published voter must be able to
+                    // participate in replay and normal index maintenance.
+                    if (err == error.RestoreValidationPending and admitted.published and mode == .recover) return;
                     if (err != error.StorageKernelOwnerStaleDescriptor or !admitted.published) return err;
                     // The published owner can already have a newer catalog
                     // schema than the immutable restore bootstrap.
