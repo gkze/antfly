@@ -707,10 +707,7 @@ test "memory alias writes reconcile with canonical facts and suppression is reve
     try std.testing.expect(std.mem.indexOf(u8, restored, "Production uses Terraform") != null);
 }
 
-test "memory identity curation work limit rejects the entire redirect transaction" {
-    var store = Store.init();
-    defer store.deinit();
-    try setup(&store);
+fn seedIdentityBoundary(store: *Store, independent: bool) !void {
     const a = store.arena.allocator();
     const entities = [_]m.types.Entity{
         .{ .id = "left", .name = "Left", .evidence = &.{.{ .id = "e1" }} },
@@ -718,10 +715,32 @@ test "memory identity curation work limit rejects the entire redirect transactio
     };
     _ = try store.service("alice", true, 3).execute(a, .observe, "", try std.json.Stringify.valueAlloc(a, .{ .evidence = &[_]m.types.Evidence{.{ .id = "e1", .source_id = "runbook", .source_version = "v1", .text = "Production uses Helm" }}, .entities = entities }, .{}), "entities");
     var claims: std.ArrayList(m.types.Assertion) = .empty;
-    for (0..m.types.max_items) |i| try claims.append(a, .{ .id = try std.fmt.allocPrint(a, "claim-{d}", .{i}), .subject = "left", .predicate = "mentions", .value = "v", .statement = "Grounded fact", .evidence = &.{.{ .id = "e1" }} });
+    for (0..m.types.max_items) |i| try claims.append(a, .{ .id = try std.fmt.allocPrint(a, "claim-{d}", .{i}), .subject = "left", .predicate = if (independent) try std.fmt.allocPrint(a, "p-{d}", .{i}) else "mentions", .value = "v", .statement = "Grounded fact", .evidence = &.{.{ .id = "e1" }} });
     for (0..2) |page| _ = try store.service("alice", true, @intCast(4 + page)).execute(a, .assertions, "", try std.json.Stringify.valueAlloc(a, .{ .assertions = claims.items[page * 128 .. (page + 1) * 128] }, .{}), try std.fmt.allocPrint(a, "claims-{d}", .{page}));
     const last = [_]m.types.Assertion{.{ .id = "last", .subject = "right", .predicate = "mentions", .value = "v", .statement = "Grounded fact", .evidence = &.{.{ .id = "e1" }} }};
     _ = try store.service("alice", true, 5).execute(a, .assertions, "", try std.json.Stringify.valueAlloc(a, .{ .assertions = last }, .{}), "last");
+}
+
+test "memory identity merge and unmerge admit independent canonical groups beyond the per-group limit" {
+    var store = Store.init();
+    defer store.deinit();
+    try setup(&store);
+    try seedIdentityBoundary(&store, true);
+    const a = store.arena.allocator();
+    try discard(&store, .curate_entity, "", "{\"action\":\"merge\",\"from\":\"left\",\"to\":\"right\",\"expected_revision\":7}", "merge", 6);
+    const merged = try store.service("alice", true, 7).execute(a, .resolve_entity, "left", "{}", "");
+    try std.testing.expectEqualStrings("right", (try std.json.parseFromSliceLeaky(std.json.Value, a, merged, .{})).object.get("canonical_id").?.string);
+    try discard(&store, .curate_entity, "", "{\"action\":\"unmerge\",\"from\":\"left\",\"expected_revision\":8}", "unmerge", 8);
+    const separate = try store.service("alice", true, 9).execute(a, .resolve_entity, "left", "{}", "");
+    try std.testing.expectEqualStrings("left", (try std.json.parseFromSliceLeaky(std.json.Value, a, separate, .{})).object.get("canonical_id").?.string);
+}
+
+test "memory identity curation work limit rejects the entire redirect transaction" {
+    var store = Store.init();
+    defer store.deinit();
+    try setup(&store);
+    const a = store.arena.allocator();
+    try seedIdentityBoundary(&store, false);
     const revision = store.revision;
     try std.testing.expectError(error.MemoryWorkLimit, store.run(.curate_entity, "", "{\"action\":\"merge\",\"from\":\"left\",\"to\":\"right\",\"expected_revision\":7}", "oversized-merge", 6));
     try std.testing.expectEqual(revision, store.revision);

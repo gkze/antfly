@@ -3784,9 +3784,26 @@ const Run = struct {
         }
         return records.items;
     }
+    // Pairwise reconciliation is local to a canonical group. Bound that
+    // fanout independently of the total atomic publication for both kinds
+    // of rebuild. Multiple dependency paths may reach the same assertion.
+    const RebuildSet = struct {
+        records: std.StringHashMapUnmanaged(t.StoredAssertion) = .empty,
+        sizes: std.StringHashMapUnmanaged(usize) = .empty,
+
+        fn include(self: *@This(), a: A, group: []const u8, record: t.StoredAssertion) !void {
+            if (self.records.contains(record.assertion.id)) return;
+            if (self.records.count() >= 4096) return error.MemoryWorkLimit;
+            const size = try self.sizes.getOrPut(a, group);
+            if (!size.found_existing) size.value_ptr.* = 0;
+            if (size.value_ptr.* >= t.max_items) return error.MemoryWorkLimit;
+            size.value_ptr.* += 1;
+            try self.records.put(a, record.assertion.id, record);
+        }
+    };
     fn collectIdentityGroups(self: *Run, names: *std.StringHashMapUnmanaged(void)) !std.StringHashMapUnmanaged(t.StoredAssertion) {
         var groups: ResourceSet = .empty;
-        var affected: std.StringHashMapUnmanaged(t.StoredAssertion) = .empty;
+        var affected: RebuildSet = .{};
         var iterator = names.keyIterator();
         while (iterator.next()) |name| {
             const prefix = try std.fmt.allocPrint(self.a, "dependency/identity/{s}/", .{try hash(self.a, name.*)});
@@ -3802,15 +3819,14 @@ const Run = struct {
                     const group = try groupPrefix(self.a, canonical_claim, seed.owner);
                     if ((try groups.getOrPut(self.a, group)).found_existing) continue;
                     for (try self.canonicalGroup(canonical_claim, seed.owner)) |record| {
-                        try affected.put(self.a, record.assertion.id, record);
-                        if (affected.count() > t.max_items) return error.MemoryWorkLimit;
+                        try affected.include(self.a, group, record);
                     }
                 }
                 cursor = page.next;
                 if (cursor == null) break;
             }
         }
-        return affected;
+        return affected.records;
     }
     fn rebuildIdentityGroups(self: *Run, names: *std.StringHashMapUnmanaged(void)) !void {
         var affected = try self.collectIdentityGroups(names);
@@ -3883,8 +3899,7 @@ const Run = struct {
             valueEqual(@TypeOf(previous.policy_version), previous.policy_version, replacement.policy_version);
         self.state.config = replacement;
         defer self.state.config = previous;
-        var affected: std.StringHashMapUnmanaged(t.StoredAssertion) = .empty;
-        var sizes: std.StringHashMapUnmanaged(usize) = .empty;
+        var affected: RebuildSet = .{};
         var scan_arena = std.heap.ArenaAllocator.init(self.lexical_allocator);
         defer scan_arena.deinit();
         const scan_alloc = scan_arena.allocator();
@@ -3901,17 +3916,10 @@ const Run = struct {
                 }
                 const record = try parse(t.StoredAssertion, self.a, try self.a.dupe(u8, row.json));
                 if (!try self.publicationCandidate(record)) continue;
-                // Reconciliation compares pairs inside a canonical group. Bound
-                // that fanout separately from the total atomic publication.
-                if (affected.count() >= 4096) return error.MemoryWorkLimit;
                 var canonical_claim = record.assertion;
                 canonical_claim.subject = (try self.canonical(canonical_claim.subject)) orelse canonical_claim.subject;
-                const size = try sizes.getOrPut(self.a, try groupPrefix(self.a, canonical_claim, record.owner));
-                if (!size.found_existing) size.value_ptr.* = 0;
-                if (size.value_ptr.* >= t.max_items) return error.MemoryWorkLimit;
-                size.value_ptr.* += 1;
+                try affected.include(self.a, try groupPrefix(self.a, canonical_claim, record.owner), record);
                 try self.validateOntology(record.assertion);
-                try affected.put(self.a, record.assertion.id, record);
             }
             const next = page.next orelse break;
             const cursor = try self.a.dupe(u8, next);
@@ -3919,7 +3927,7 @@ const Run = struct {
             after = cursor;
             _ = scan_arena.reset(.retain_capacity);
         }
-        if (publish) try self.rebuildBeliefs(&affected);
+        if (publish) try self.rebuildBeliefs(&affected.records);
     }
     fn applyConfiguration(self: *Run, replacement: t.Config) !void {
         try self.configurationTransition(replacement, true);
