@@ -15,7 +15,7 @@ jobs:
   refresh:
     if: github.ref == 'refs/heads/carry/control' && github.repository == 'gkze/antfly'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 180
     outputs:
       run: ${{ steps.refresh.outputs.run }}
     steps:
@@ -41,6 +41,8 @@ jobs:
         with:
           name: carry-run
           path: ${{ runner.temp }}/carry/runs/
+          # The transfer contains an already compressed Git pack.
+          compression-level: 0
           include-hidden-files: true
           retention-days: 1
   promote:
@@ -49,7 +51,7 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
